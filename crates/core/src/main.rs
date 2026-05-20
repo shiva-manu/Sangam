@@ -1,74 +1,133 @@
-//! Headless CLI entry point for the Sangam runtime.
-//!
-//! This binary crate is a thin bootstrap shim. Its sole responsibility is to
-//! construct the shared state that the runtime needs, wire up operating-system
-//! signal handling, and then hand control to [`sangam_core::run`], which
-//! contains all of the meaningful async logic.
-//!
-//! # Shared state
-//! All long-lived objects are heap-allocated and wrapped in [`Arc`] so that
-//! multiple Tokio tasks can hold a handle to the same instance without
-//! copying:
-//!
-//! | Handle | Type | Purpose |
-//! |--------|------|---------|
-//! | `shutdown` | `Arc<AtomicBool>` | Signals all tasks to stop gracefully |
-//! | `peers` | `Arc<PeerRegistry>` | In-memory set of discovered peers |
-//! | `logs` | `Arc<LogBus>` | Fan-out log event broadcaster |
-//! | `tasks` | `Arc<TaskTracker>` | Lifecycle tracker for distributed tasks |
-
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
+use clap::Parser;
+
+use std::path::Path;
+
+use sangam_core::cli::{Cli, Commands};
+use sangam_core::config;
 use sangam_core::logging::LogBus;
+use sangam_core::models::message::{MessageType, NodeMessage};
+use sangam_core::networking::client::{send_file_to_peer, send_message};
 use sangam_core::peers::PeerRegistry;
+use sangam_core::tasks::task::{Task, TaskType};
 use sangam_core::tasks::tracker::TaskTracker;
+use sangam_core::tasks::TaskQueue;
 use sangam_core::utils::banner::show_banner;
+use sangam_core::utils::sysinfo::NodeSpecs;
 use sangam_core::{install_ctrl_c_handler, run};
 
 #[tokio::main]
 async fn main() -> ExitCode {
-    // Print the version banner before doing anything else so it is always
-    // the first line visible in the terminal, regardless of later log output.
+    let cli = Cli::parse();
+
+    match cli.command {
+        Some(Commands::Submit { target, task_type, numbers }) => {
+            run_submit(target, task_type, numbers).await
+        }
+        Some(Commands::Info) => {
+            run_info();
+            ExitCode::SUCCESS
+        }
+        Some(Commands::Run { port }) => run_runtime(Some(port)).await,
+        None => run_runtime(None).await,
+    }
+}
+
+async fn run_runtime(port_override: Option<u16>) -> ExitCode {
     show_banner();
 
-    // `AtomicBool` used as a cancellation flag. When set to `true` (by the
-    // Ctrl-C handler below), every subsystem that holds a clone of this `Arc`
-    // will observe the change and begin its shutdown sequence.
+    let mut cfg = config::load(&config::default_path()).unwrap_or_else(|e| {
+        eprintln!("[Sangam] Warning: failed to load config: {}; using defaults", e);
+        config::Config::default()
+    });
+    if let Some(port) = port_override {
+        cfg.network.port = port;
+    }
+
     let shutdown = Arc::new(AtomicBool::new(false));
-
-    // Registry of peers discovered via mDNS. Shared between the discovery
-    // task (writer) and the networking tasks (readers).
     let peers = Arc::new(PeerRegistry::new());
-
-    // Log event bus. Subsystems publish structured log events here; the TUI
-    // (or any other subscriber) receives them via the bus's broadcast channel.
     let logs = Arc::new(LogBus::with_defaults());
-
-    // Tracks every task this node has seen (dispatched or received), storing
-    // its current status so the TUI and CLI can report progress.
     let tasks = Arc::new(TaskTracker::new());
-
-    // Register a Ctrl-C (SIGINT) handler that flips `shutdown` to `true`.
-    // The handler receives a clone of the Arc so it can signal without
-    // needing any other runtime context.
+    let task_queue = Arc::new(TaskQueue::new());
     install_ctrl_c_handler(shutdown.clone());
 
-    // Hand off to the core runtime. `run` owns the event loop and returns
-    // only when every subsystem has cleanly stopped (Ok) or when an
-    // unrecoverable error forces an early exit (Err).
-    match run(shutdown, peers, logs, tasks).await {
+    match run(cfg, shutdown, peers, logs, tasks, task_queue).await {
         Ok(()) => {
-            // Clean shutdown: all tasks finished gracefully.
             println!("[Sangam] Bye.");
             ExitCode::SUCCESS
         }
         Err(e) => {
-            // Fatal error: print a human-readable description and exit with a
-            // non-zero code so the shell / supervisor knows something went wrong.
             eprintln!("[Sangam] Fatal: {}", e);
             ExitCode::FAILURE
         }
     }
+}
+
+async fn run_submit(target: String, task_type: String, numbers: Option<String>) -> ExitCode {
+    let task_type_enum = match task_type.to_lowercase().as_str() {
+        "sum" => TaskType::Sum,
+        other => {
+            eprintln!("Unknown task type: {}", other);
+            return ExitCode::FAILURE;
+        }
+    };
+
+    let nums: Vec<i32> = numbers
+        .unwrap_or_else(|| "1,2,3,4,5".to_string())
+        .split(',')
+        .filter_map(|s| s.trim().parse().ok())
+        .collect();
+
+    let task_id = uuid::Uuid::new_v4().to_string();
+    let task = Task {
+        task_id: task_id.clone(),
+        task_type: task_type_enum,
+        numbers: nums.into_iter().map(|n| n as f64).collect(),
+        priority: Default::default(),
+        command: None,
+    };
+
+    let node_id = uuid::Uuid::new_v4().to_string();
+    let message = NodeMessage {
+        node_id,
+        message_type: MessageType::Task(task),
+    };
+
+    println!("Submitting task {} to {}...", task_id, target);
+
+    let stream = match tokio::net::TcpStream::connect(&target).await {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("Failed to connect to {}: {}", target, e);
+            return ExitCode::FAILURE;
+        }
+    };
+
+    match send_message(stream, &message).await {
+        Ok(response) => {
+            match serde_json::to_string_pretty(&response) {
+                Ok(json) => println!("{}", json),
+                Err(_) => println!("{:?}", response),
+            }
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("Communication error: {}", e);
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run_info() {
+    show_banner();
+    let specs = NodeSpecs::detect();
+    println!("CPU threads : {}", specs.cpu_threads);
+    println!("RAM (GiB)   : {}", specs.ram_gib);
+    let ip = local_ip_address::local_ip()
+        .map(|ip| ip.to_string())
+        .unwrap_or_else(|_| "unavailable".to_string());
+    println!("Local IP    : {}", ip);
 }

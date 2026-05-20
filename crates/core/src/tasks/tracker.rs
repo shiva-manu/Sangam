@@ -67,7 +67,7 @@ pub struct TaskRecord {
     pub completed_at_ms: Option<u64>,
     /// Numeric result for Sum/Product tasks. None until completed.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub result: Option<i64>,
+    pub result: Option<f64>,
     /// Failure reason — populated when `status == Failed`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
@@ -167,7 +167,7 @@ impl TaskTracker {
     }
 
     /// Move a task to `Completed`, attaching the numeric result.
-    pub async fn mark_completed(&self, task_id: &str, result: i64) {
+    pub async fn mark_completed(&self, task_id: &str, result: f64) {
         let mut inner = self.inner.write().await;
         if let Some(rec) = inner.get_mut(task_id) {
             rec.status = TaskStatus::Completed;
@@ -271,13 +271,13 @@ mod tests {
     async fn mark_running_is_idempotent_after_completion() {
         let t = TaskTracker::new();
         t.record_outbound("t1", "Sum", None).await;
-        t.mark_completed("t1", 42).await;
+        t.mark_completed("t1", 42.0).await;
         // Late mark_running (e.g. retry of an old event) must not undo
         // the completion.
         t.mark_running("t1").await;
         let r = &t.list().await[0];
         assert_eq!(r.status, TaskStatus::Completed);
-        assert_eq!(r.result, Some(42));
+        assert_eq!(r.result, Some(42.0));
     }
 
     #[tokio::test]
@@ -287,10 +287,10 @@ mod tests {
         t.mark_failed("t1", "transient blip").await;
         // A retry succeeds; the record should no longer carry the
         // earlier failure reason.
-        t.mark_completed("t1", 7).await;
+        t.mark_completed("t1", 7.0).await;
         let r = &t.list().await[0];
         assert_eq!(r.status, TaskStatus::Completed);
-        assert_eq!(r.result, Some(7));
+        assert_eq!(r.result, Some(7.0));
         assert!(r.error.is_none());
     }
 
@@ -309,7 +309,7 @@ mod tests {
         let t = TaskTracker::new();
         // Should not panic, should not create phantom records.
         t.mark_running("nope").await;
-        t.mark_completed("nope", 0).await;
+        t.mark_completed("nope", 0.0).await;
         t.mark_failed("nope", "no").await;
         assert!(t.is_empty().await);
     }
@@ -344,7 +344,7 @@ mod tests {
         t.record_outbound("c", "Sum", None).await;
         t.record_outbound("d", "Sum", None).await;
         t.mark_running("b").await;
-        t.mark_completed("c", 1).await;
+        t.mark_completed("c", 1.0).await;
         t.mark_failed("d", "x").await;
         let counts = t.status_counts().await;
         assert_eq!(counts.queued, 1);
@@ -357,7 +357,7 @@ mod tests {
     async fn record_serializes_to_expected_json_shape() {
         let t = TaskTracker::new();
         t.record_outbound("t1", "Sum", Some("peer-a".into())).await;
-        t.mark_completed("t1", 42).await;
+        t.mark_completed("t1", 42.0).await;
         let r = &t.list().await[0];
         let v = serde_json::to_value(r).unwrap();
         assert_eq!(v["task_id"], "t1");
@@ -365,7 +365,7 @@ mod tests {
         assert_eq!(v["direction"], "outbound");
         assert_eq!(v["status"], "completed");
         assert_eq!(v["peer_id"], "peer-a");
-        assert_eq!(v["result"], 42);
+        assert_eq!(v["result"], 42.0);
         // None fields are omitted.
         assert!(v.get("error").is_none());
     }

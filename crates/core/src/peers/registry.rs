@@ -139,6 +139,15 @@ impl PeerRegistry {
         self.peers.write().await.remove(node_id);
     }
 
+    /// Backdate a peer's last seen time for testing.
+    #[cfg(test)]
+    pub async fn set_last_seen_for_testing(&self, node_id: &str, last_seen: Instant) {
+        let mut peers = self.peers.write().await;
+        if let Some(r) = peers.get_mut(node_id) {
+            r.last_seen = last_seen;
+        }
+    }
+
     /// Snapshot of every known peer with status computed against `now`.
     pub async fn list(&self) -> Vec<Peer> {
         self.list_at(Instant::now()).await

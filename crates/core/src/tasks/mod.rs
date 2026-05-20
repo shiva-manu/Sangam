@@ -17,8 +17,12 @@
 //! ergonomic access.
 
 pub mod executor;
+pub mod queue;
 pub mod result;
+pub mod retry;
 pub mod task;
 pub mod tracker;
 
+pub use queue::{QueuedTask, TaskQueue};
+pub use retry::{RetryManager, RetryPolicy};
 pub use tracker::{StatusCounts, TaskDirection, TaskRecord, TaskStatus, TaskTracker};

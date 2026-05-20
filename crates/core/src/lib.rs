@@ -5,12 +5,15 @@
 //! and external consumers (e.g. the Tauri desktop app) can drive the same
 //! runtime without duplicating wiring code.
 
+pub mod cli;
+pub mod config;
 pub mod discovery;
 pub mod logging;
 pub mod metrics;
 pub mod models;
 pub mod networking;
 pub mod peers;
+pub mod scheduler;
 pub mod tasks;
 pub mod utils;
 
@@ -19,12 +22,17 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use uuid::Uuid;
 
+use crate::config::Config;
 use crate::discovery::mdns::start_discovery;
 use crate::logging::LogBus;
+use crate::networking::client::connect_to_node;
 use crate::networking::server::start_tcp_server;
 use crate::peers::PeerRegistry;
+use crate::scheduler::{Scheduler, SchedulerStrategy};
 use crate::tasks::task::{Task, TaskType};
 use crate::tasks::tracker::TaskTracker;
+use crate::tasks::retry::{RetryManager, RetryPolicy};
+use crate::tasks::TaskQueue;
 
 /// Default TCP port the runtime listens on for peer messages.
 pub const DEFAULT_PORT: u16 = 8080;
@@ -58,14 +66,16 @@ pub enum RuntimeError {
 /// through the runtime — both the ones we send and the ones peers send
 /// to us. The dashboard reads from it via `get_tasks`.
 pub async fn run(
+    config: Config,
     shutdown: Arc<AtomicBool>,
     peers: Arc<PeerRegistry>,
     logs: Arc<LogBus>,
     tasks: Arc<TaskTracker>,
+    task_queue: Arc<TaskQueue>,
 ) -> Result<(), RuntimeError> {
     let node_id = Uuid::new_v4().to_string();
     let local_ip = local_ip_address::local_ip()?;
-    let port = DEFAULT_PORT;
+    let port = config.network.port;
 
     logs.info(
         "runtime",
@@ -80,10 +90,40 @@ pub async fn run(
 
     let server_handle = tokio::spawn(start_tcp_server(port, tasks.clone()));
 
+    let scheduler = Arc::new(Scheduler::new(peers.clone(), tasks.clone(), SchedulerStrategy::MostCapable));
+
+    let retry_manager = Arc::new(RetryManager::new(RetryPolicy::default()));
+
+    // Queue worker: pops tasks from the priority queue and dispatches
+    // them to the target peer. Runs until the runtime shuts down.
+    let worker_queue = task_queue.clone();
+    let worker_tracker = tasks.clone();
+    let worker_retry = retry_manager.clone();
+    let worker_shutdown = shutdown.clone();
+    let queue_handle = tokio::spawn(async move {
+        while !worker_shutdown.load(Ordering::Relaxed) {
+            if let Some(qt) = worker_queue.pop().await {
+                connect_to_node(
+                    qt.target,
+                    qt.node_id,
+                    qt.task,
+                    qt.peer_id,
+                    worker_tracker.clone(),
+                    Some(worker_retry.clone()),
+                )
+                .await;
+            } else {
+                tokio::time::sleep(tokio::time::Duration::from_millis(50)).await;
+            }
+        }
+    });
+
     let demo_task = Task {
         task_id: "demo-sum-001".to_string(),
         task_type: TaskType::Sum,
-        numbers: vec![1, 2, 3, 4, 5],
+        numbers: vec![1.0, 2.0, 3.0, 4.0, 5.0],
+        priority: crate::tasks::task::Priority::Normal,
+        command: None,
     };
 
     start_discovery(
@@ -94,13 +134,15 @@ pub async fn run(
         demo_task,
         peers,
         logs.clone(),
-        tasks,
+        task_queue,
+        scheduler,
     )
     .await;
 
     logs.info("runtime", "Sangam runtime shutting down").await;
 
     server_handle.abort();
+    queue_handle.abort();
     match server_handle.await {
         Ok(()) => Ok(()),
         Err(e) if e.is_cancelled() => Ok(()),

@@ -111,3 +111,10 @@ export type StatusCounts = {
   // Number of tasks currently tracked in the failed terminal state.
   failed: number;
 };
+
+export type SubmitTaskArgs = {
+  peer_id: string;
+  task_type: string;
+  numbers?: number[];
+};
+

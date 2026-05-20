@@ -19,6 +19,21 @@ use serde::{Deserialize, Serialize};
 use crate::tasks::result::TaskResult;
 use crate::tasks::task::Task;
 
+/// Metadata for an incoming file transfer.
+///
+/// Sent as the payload of a [`MessageType::FileTransfer`] message before
+/// the raw file bytes are written to the stream. The receiver reads
+/// `size` bytes after parsing this header and verifies the `checksum`.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct FileMetadata {
+    /// Original filename (no path components — already sanitized by sender).
+    pub filename: String,
+    /// Size of the file payload in bytes.
+    pub size: u64,
+    /// Integrity hash of the file payload (FNV-1a hex, see `transfer::simple_hash`).
+    pub checksum: String,
+}
+
 /// All message variants that can be exchanged between two Sangam nodes.
 ///
 /// The enum is serialized by `serde_json` using its default externally-tagged
@@ -50,6 +65,14 @@ pub enum MessageType {
     /// completes (successfully or not). The inner [`TaskResult`] contains
     /// the task ID, the numeric output, and a status string.
     Result(TaskResult),
+
+    /// A file transfer initiated by a peer.
+    ///
+    /// The sender writes this message (carrying [`FileMetadata`]) followed
+    /// immediately by the raw file bytes. The receiver reads the metadata,
+    /// then reads exactly `size` bytes from the same stream, verifies the
+    /// checksum, and writes the file to disk.
+    FileTransfer(FileMetadata),
 }
 
 /// Top-level message envelope transmitted between Sangam nodes over TCP.
@@ -106,7 +129,9 @@ mod tests {
             message_type: MessageType::Task(Task {
                 task_id: "t1".to_string(),
                 task_type: TaskType::Sum,
-                numbers: vec![1, 2, 3],
+                numbers: vec![1.0, 2.0, 3.0],
+                priority: crate::tasks::task::Priority::Normal,
+                command: None,
             }),
         });
     }
@@ -117,8 +142,10 @@ mod tests {
             node_id: "node-a".to_string(),
             message_type: MessageType::Result(TaskResult {
                 task_id: "t1".to_string(),
-                result: 6,
+                result: 6.0,
                 status: "completed".to_string(),
+                output: None,
+                exit_code: None,
             }),
         });
     }
@@ -135,6 +162,18 @@ mod tests {
         roundtrip(NodeMessage {
             node_id: "node-a".to_string(),
             message_type: MessageType::Pong,
+        });
+    }
+
+    #[test]
+    fn file_transfer_message_roundtrips() {
+        roundtrip(NodeMessage {
+            node_id: "node-a".to_string(),
+            message_type: MessageType::FileTransfer(FileMetadata {
+                filename: "data.bin".to_string(),
+                size: 4096,
+                checksum: "deadbeef".to_string(),
+            }),
         });
     }
 }

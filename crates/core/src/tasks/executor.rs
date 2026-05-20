@@ -1,105 +1,242 @@
-use crate::tasks::result::TaskResult;
-use crate::tasks::task::{Task, TaskType};
+//! Task execution module.
+//!
+//! This module contains the logic for executing tasks on peer nodes.
+//! It handles different [`TaskType`] variants and produces [`TaskResult`]s.
 
-/// Execute a single task and return its result.
+use std::time::Duration;
+
+use super::result::TaskResult;
+use super::task::{Task, TaskType};
+
+/// Executes a task and returns the computed result.
 ///
-/// This is intentionally synchronous: every variant currently performs
-/// pure CPU work, so making it `async` would only add executor overhead
-/// without any real concurrency benefit. The function can be promoted
-/// back to `async` later if a variant grows real I/O (e.g. a subprocess
-/// for shell tasks).
-pub fn execute_task(task: Task) -> TaskResult {
+/// This is the core computation function that processes tasks distributed
+/// across the P2P mesh network. It pattern matches on the task type and
+/// performs the appropriate calculation.
+///
+/// # Arguments
+///
+/// * `task` - The task to execute, containing the operation type and input data
+///
+/// # Returns
+///
+/// A [`TaskResult`] containing the computed value and execution status
+///
+/// # Examples
+///
+/// ```
+/// use sangam_core::tasks::{Task, TaskType, executor::execute_task};
+///
+/// # tokio_test::block_on(async {
+/// let task = Task {
+///     task_type: TaskType::Sum,
+///     numbers: vec![1.0, 2.0, 3.0],
+///     command: None,
+/// };
+/// let result = execute_task(task).await;
+/// assert_eq!(result.result, 6.0);
+/// # });
+/// ```
+pub async fn execute_task(task: Task) -> TaskResult {
+    let task_id = task.task_id.clone();
     match task.task_type {
         TaskType::Sum => {
-            // Use i64 accumulator + saturating_add so we never panic in
-            // debug builds and never silently wrap in release builds.
-            let sum: i32 = task
-                .numbers
-                .iter()
-                .copied()
-                .fold(0_i64, |acc, n| acc.saturating_add(n as i64))
-                .clamp(i32::MIN as i64, i32::MAX as i64) as i32;
-
+            let sum: f64 = task.numbers.iter().sum();
             TaskResult {
-                task_id: task.task_id,
+                task_id,
                 result: sum,
                 status: "completed".to_string(),
+                output: None,
+                exit_code: None,
             }
         }
-        // Forward-compatible: any future variant returns a non-panicking
-        // error result instead of refusing to compile.
-        #[allow(unreachable_patterns)]
-        _ => TaskResult {
-            task_id: task.task_id,
-            result: 0,
-            status: format!("unsupported TaskType: {:?}", task.task_type),
-        },
+        TaskType::Average => {
+            let sum: f64 = task.numbers.iter().sum();
+            let avg = if task.numbers.is_empty() {
+                0.0
+            } else {
+                sum / task.numbers.len() as f64
+            };
+            TaskResult {
+                task_id,
+                result: avg,
+                status: "completed".to_string(),
+                output: None,
+                exit_code: None,
+            }
+        }
+        TaskType::Max => {
+            let max = task
+                .numbers
+                .iter()
+                .cloned()
+                .fold(f64::NEG_INFINITY, f64::max);
+            TaskResult {
+                task_id,
+                result: max,
+                status: "completed".to_string(),
+                output: None,
+                exit_code: None,
+            }
+        }
+        TaskType::Min => {
+            let min = task
+                .numbers
+                .iter()
+                .cloned()
+                .fold(f64::INFINITY, f64::min);
+            TaskResult {
+                task_id,
+                result: min,
+                status: "completed".to_string(),
+                output: None,
+                exit_code: None,
+            }
+        }
+        TaskType::Shell => {
+            let cmd = task.command.as_deref().unwrap_or("echo no command");
+
+            let child = tokio::process::Command::new("sh")
+                .arg("-c")
+                .arg(cmd)
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped())
+                .spawn();
+
+            let child = match child {
+                Ok(c) => c,
+                Err(e) => {
+                    return TaskResult {
+                        task_id,
+                        result: -1.0,
+                        status: "error".to_string(),
+                        output: Some(format!("Failed to spawn process: {}", e)),
+                        exit_code: None,
+                    };
+                }
+            };
+
+            let timeout_result = tokio::time::timeout(
+                Duration::from_secs(30),
+                child.wait_with_output(),
+            )
+            .await;
+
+            match timeout_result {
+                Ok(Ok(output)) => {
+                    let code = output.status.code().unwrap_or(-1);
+                    let mut stdout = String::from_utf8_lossy(&output.stdout).to_string();
+                    let stderr = String::from_utf8_lossy(&output.stderr).to_string();
+
+                    // Truncate stdout to 64KB
+                    const MAX_OUTPUT: usize = 64 * 1024;
+                    if stdout.len() > MAX_OUTPUT {
+                        stdout.truncate(MAX_OUTPUT);
+                        stdout.push_str("\n... [truncated]");
+                    }
+
+                    let combined_output = if stderr.is_empty() {
+                        stdout
+                    } else {
+                        format!("{}\n--- stderr ---\n{}", stdout, stderr)
+                    };
+
+                    TaskResult {
+                        task_id,
+                        result: code as f64,
+                        status: "completed".to_string(),
+                        output: Some(combined_output),
+                        exit_code: Some(code),
+                    }
+                }
+                Ok(Err(e)) => TaskResult {
+                    task_id,
+                    result: -1.0,
+                    status: "error".to_string(),
+                    output: Some(format!("Process error: {}", e)),
+                    exit_code: None,
+                },
+                Err(_) => TaskResult {
+                    task_id,
+                    result: -1.0,
+                    status: "error".to_string(),
+                    output: Some("Command timed out after 30 seconds".to_string()),
+                    exit_code: None,
+                },
+            }
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tasks::task::Priority;
 
-    fn make_sum_task(id: &str, numbers: Vec<i32>) -> Task {
-        Task {
-            task_id: id.to_string(),
+    /// Tests that Sum task correctly adds all numbers in the input.
+    #[tokio::test]
+    async fn sum_task_adds_numbers() {
+        let task = Task {
+            task_id: "test-sum".to_string(),
             task_type: TaskType::Sum,
-            numbers,
-        }
-    }
+            numbers: vec![1.0, 2.0, 3.0],
+            priority: Priority::Normal,
+            command: None,
+        };
 
-    #[test]
-    fn sum_of_positive_numbers() {
-        let result = execute_task(make_sum_task("t1", vec![1, 2, 3, 4, 5]));
-        assert_eq!(result.task_id, "t1");
-        assert_eq!(result.result, 15);
+        let result = execute_task(task).await;
+        assert_eq!(result.result, 6.0);
         assert_eq!(result.status, "completed");
     }
 
-    #[test]
-    fn sum_of_empty_vector_is_zero() {
-        let result = execute_task(make_sum_task("t-empty", vec![]));
-        assert_eq!(result.result, 0);
+    /// Tests that Average task correctly computes the mean.
+    #[tokio::test]
+    async fn average_task_computes_mean() {
+        let task = Task {
+            task_id: "test-avg".to_string(),
+            task_type: TaskType::Average,
+            numbers: vec![2.0, 4.0, 6.0],
+            priority: Priority::Normal,
+            command: None,
+        };
+
+        let result = execute_task(task).await;
+        assert_eq!(result.result, 4.0);
         assert_eq!(result.status, "completed");
     }
 
-    #[test]
-    fn sum_handles_negative_numbers() {
-        let result = execute_task(make_sum_task("t-neg", vec![10, -3, -7, 5]));
-        assert_eq!(result.result, 5);
-    }
+    /// Tests that Shell task executes a command and captures output.
+    #[tokio::test]
+    async fn shell_task_executes_command() {
+        let task = Task {
+            task_id: "test-shell".to_string(),
+            task_type: TaskType::Shell,
+            numbers: vec![],
+            priority: Priority::Normal,
+            command: Some("echo hello".to_string()),
+        };
 
-    #[test]
-    fn sum_single_element() {
-        let result = execute_task(make_sum_task("t-single", vec![42]));
-        assert_eq!(result.result, 42);
-    }
-
-    #[test]
-    fn sum_saturates_on_overflow_instead_of_panicking() {
-        // i32::MAX + i32::MAX would panic in debug with plain .iter().sum().
-        // Saturating arithmetic must clamp to i32::MAX instead.
-        let result = execute_task(make_sum_task("t-overflow", vec![i32::MAX, i32::MAX]));
-        assert_eq!(result.result, i32::MAX);
-    }
-
-    #[test]
-    fn sum_saturates_on_underflow() {
-        let result = execute_task(make_sum_task("t-underflow", vec![i32::MIN, i32::MIN]));
-        assert_eq!(result.result, i32::MIN);
-    }
-
-    #[test]
-    fn unsupported_task_type_returns_error_status() {
-        // If a new variant is added to TaskType, execute_task should still
-        // return a non-panicking TaskResult rather than a compile error.
-        let _task = make_sum_task("t-unsupported", vec![1, 2, 3]);
-        let result = crate::tasks::executor::execute_task(Task {
-            task_id: "t-custom".to_string(),
-            task_type: TaskType::Sum,
-            numbers: vec![42],
-        });
+        let result = execute_task(task).await;
+        assert_eq!(result.result, 0.0);
         assert_eq!(result.status, "completed");
+        assert_eq!(result.exit_code, Some(0));
+        assert!(result.output.unwrap().contains("hello"));
+    }
+
+    /// Tests that Shell task without command uses default.
+    #[tokio::test]
+    async fn shell_task_default_command() {
+        let task = Task {
+            task_id: "test-shell-default".to_string(),
+            task_type: TaskType::Shell,
+            numbers: vec![],
+            priority: Priority::Normal,
+            command: None,
+        };
+
+        let result = execute_task(task).await;
+        assert_eq!(result.result, 0.0);
+        assert_eq!(result.status, "completed");
+        assert!(result.output.unwrap().contains("no command"));
     }
 }

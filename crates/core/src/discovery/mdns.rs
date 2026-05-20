@@ -6,10 +6,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::time::{Duration, sleep};
 
 use crate::logging::LogBus;
-use crate::networking::client::connect_to_node;
 use crate::peers::PeerRegistry;
+use crate::scheduler::Scheduler;
+use crate::tasks::TaskQueue;
+use crate::tasks::queue::QueuedTask;
 use crate::tasks::task::Task;
-use crate::tasks::tracker::TaskTracker;
 use crate::utils::sysinfo::NodeSpecs;
 
 /// Service type advertised on the local network. Public so tests / other
@@ -76,7 +77,8 @@ pub async fn start_discovery(
     demo_task: Task,
     peers: Arc<PeerRegistry>,
     logs: Arc<LogBus>,
-    tracker: Arc<TaskTracker>,
+    task_queue: Arc<TaskQueue>,
+    scheduler: Arc<Scheduler>,
 ) {
     let mdns = ServiceDaemon::new().expect("Failed to create mDNS daemon");
 
@@ -122,19 +124,6 @@ pub async fn start_discovery(
     // Track peer node_ids we have already attempted to contact so we don't
     // hammer the same peer every time mDNS re-resolves it.
     let mut connected_peers: HashSet<String> = HashSet::new();
-
-    // Channel carries (target_addr, our_node_id, task, peer_node_id).
-    // peer_node_id is what the tracker stamps as the "worker" for the
-    // outbound record, so the dashboard can show "task X ran on peer Y".
-    let (tx, mut rx) = tokio::sync::mpsc::channel::<(String, String, Task, Option<String>)>(5);
-
-    // Spawn a bounded worker that connects to discovered peers.
-    let worker_tracker = tracker.clone();
-    let worker_handle = tokio::spawn(async move {
-        while let Some((target, our_node_id, task, peer_id)) = rx.recv().await {
-            connect_to_node(target, our_node_id, task, peer_id, worker_tracker.clone()).await;
-        }
-    });
 
     while !shutdown.load(Ordering::Relaxed) {
         while let Ok(event) = receiver.try_recv() {
@@ -206,34 +195,31 @@ pub async fn start_discovery(
                     println!("-----------------------------------------------");
                     println!("Name : {}", info.get_fullname());
 
-                    if let Some(addr) = picked {
-                        println!("IP   : {}", addr);
-                        let target = format!("{}:{}", addr, info.get_port());
+                    if picked.is_some() {
+                        // Use the scheduler to select the best peer for
+                        // this task instead of sending to every discovered
+                        // peer directly.
+                        if let Some(selected) = scheduler.pick_peer().await {
+                            println!("IP   : {}", selected.addr.ip());
+                            let target = selected.addr.to_string();
 
-                        // Mint a fresh task_id per send so the tracker can
-                        // distinguish "demo task to peer A" from "demo
-                        // task to peer B" — they share base behaviour but
-                        // are independent lifecycle records.
-                        let task = Task {
-                            task_id: format!(
-                                "{}-{}",
-                                demo_task.task_id,
-                                peer_node_id
-                                    .as_deref()
-                                    .map(|p| &p[..p.len().min(8)])
-                                    .unwrap_or("anon")
-                            ),
-                            ..demo_task.clone()
-                        };
+                            let task = Task {
+                                task_id: format!(
+                                    "{}-{}",
+                                    demo_task.task_id,
+                                    selected.id[..selected.id.len().min(8)].to_string()
+                                ),
+                                ..demo_task.clone()
+                            };
 
-                        // Send to bounded channel; if the channel is full this
-                        // will back-pressure discovery rather than spawn
-                        // unbounded tasks.
-                        let msg = (target, node_id.clone(), task, peer_node_id.clone());
-                        if tx.try_send(msg).is_err() {
-                            let warning = "Connection queue full — skipping peer for now";
-                            eprintln!("[discovery] {}", warning);
-                            logs.warn("discovery", warning).await;
+                            task_queue
+                                .push(QueuedTask {
+                                    task,
+                                    target,
+                                    node_id: node_id.clone(),
+                                    peer_id: Some(selected.id.clone()),
+                                })
+                                .await;
                         }
                     }
 
@@ -272,11 +258,6 @@ pub async fn start_discovery(
 
         sleep(Duration::from_secs(2)).await;
     }
-
-    // Drop the sender so the worker exits its loop once all queued
-    // connections finish.
-    drop(tx);
-    let _ = worker_handle.await;
 
     // Graceful cleanup: tell the daemon to send Goodbye packets so peers
     // remove us from their caches immediately instead of waiting for TTL.

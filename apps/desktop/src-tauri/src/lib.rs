@@ -13,7 +13,9 @@ use sangam_core::metrics::{
 };
 use sangam_core::peers::{Peer, PeerRegistry};
 use sangam_core::tasks::tracker::{StatusCounts, TaskRecord, TaskTracker};
-use sangam_core::{DEFAULT_PORT, run as run_runtime};
+use sangam_core::tasks::{TaskQueue, QueuedTask};
+use sangam_core::config;
+use sangam_core::run as run_runtime;
 use serde::Serialize;
 use tauri::{Emitter, Manager, State};
 use tokio::sync::Mutex;
@@ -36,6 +38,7 @@ struct RuntimeState {
     metrics: Arc<MetricsStore>,
     logs: Arc<LogBus>,
     tasks: Arc<TaskTracker>,
+    queue: Arc<TaskQueue>,
 }
 
 impl Default for RuntimeState {
@@ -47,6 +50,7 @@ impl Default for RuntimeState {
             metrics: Arc::new(MetricsStore::new(DEFAULT_HISTORY_CAPACITY)),
             logs: Arc::new(LogBus::with_defaults()),
             tasks: Arc::new(TaskTracker::new()),
+            queue: Arc::new(TaskQueue::new()),
         }
     }
 }
@@ -73,14 +77,21 @@ async fn start_runtime(state: State<'_, RuntimeState>) -> Result<(), String> {
     let shutdown = Arc::new(AtomicBool::new(false));
     *state.shutdown.lock().await = Some(shutdown.clone());
 
-    // Hand the runtime our shared registry, log bus, and task tracker
-    // so the UI sees peers, structured events, and task lifecycles as
-    // they arrive without needing to plumb a separate channel for each.
+    // Hand the runtime our shared registry, log bus, task tracker, and
+    // priority queue so the UI sees peers, structured events, and task
+    // lifecycles as they arrive without needing to plumb a separate
+    // channel for each.
+    let cfg = config::load(&config::default_path()).unwrap_or_else(|e| {
+        eprintln!("[Sangam] Warning: failed to load config: {}; using defaults", e);
+        config::Config::default()
+    });
+
     let peers = state.peers.clone();
     let logs = state.logs.clone();
     let tasks = state.tasks.clone();
+    let queue = state.queue.clone();
     let handle = tokio::spawn(async move {
-        if let Err(e) = run_runtime(shutdown, peers, logs, tasks).await {
+        if let Err(e) = run_runtime(cfg, shutdown, peers, logs, tasks, queue).await {
             eprintln!("[Sangam] runtime exited with error: {}", e);
         }
     });
@@ -119,9 +130,11 @@ async fn get_node_info(state: State<'_, RuntimeState>) -> Result<NodeInfo, Strin
         .as_ref()
         .is_some_and(|h| !h.is_finished());
 
+    let cfg = config::load(&config::default_path()).unwrap_or_default();
+
     Ok(NodeInfo {
         local_ip,
-        port: DEFAULT_PORT,
+        port: cfg.network.port,
         running,
     })
 }
@@ -171,6 +184,49 @@ async fn get_tasks(state: State<'_, RuntimeState>) -> Result<Vec<TaskRecord>, St
 #[tauri::command]
 async fn get_task_status_counts(state: State<'_, RuntimeState>) -> Result<StatusCounts, String> {
     Ok(state.tasks.status_counts().await)
+}
+
+#[derive(serde::Deserialize)]
+struct SubmitTaskArgs {
+    peer_id: String,
+    task_type: String,
+    numbers: Option<Vec<i32>>,
+}
+
+#[tauri::command]
+async fn submit_task(
+    state: State<'_, RuntimeState>,
+    args: SubmitTaskArgs,
+) -> Result<String, String> {
+    // Find the peer
+    let peers = state.peers.list().await;
+    let peer = peers.iter().find(|p| p.id == args.peer_id)
+        .ok_or_else(|| format!("Peer not found: {}", args.peer_id))?;
+
+    let task_id = uuid::Uuid::new_v4().to_string();
+    let task = sangam_core::tasks::task::Task {
+        task_id: task_id.clone(),
+        task_type: match args.task_type.as_str() {
+            "sum" => sangam_core::tasks::task::TaskType::Sum,
+            other => return Err(format!("Unknown task type: {}", other)),
+        },
+        numbers: args.numbers.unwrap_or_else(|| vec![1, 2, 3, 4, 5]).into_iter().map(|n| n as f64).collect(),
+        priority: sangam_core::tasks::task::Priority::default(),
+        command: None,
+    };
+
+    // Record outbound task
+    state.tasks.record_outbound(&task_id, &args.task_type, Some(args.peer_id.clone())).await;
+
+    // Push to priority queue — the queue worker will dispatch it.
+    state.queue.push(QueuedTask {
+        task,
+        target: peer.addr.to_string(),
+        node_id: "desktop-ui".to_string(),
+        peer_id: Some(args.peer_id),
+    }).await;
+
+    Ok(task_id)
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -230,6 +286,7 @@ pub fn run() {
             get_recent_logs,
             get_tasks,
             get_task_status_counts,
+            submit_task,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

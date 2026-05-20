@@ -50,7 +50,9 @@ async fn server_executes_sum_task_and_returns_result() {
         message_type: MessageType::Task(Task {
             task_id: "task-sum-1".to_string(),
             task_type: TaskType::Sum,
-            numbers: vec![10, 20, 30, 40],
+            numbers: vec![10.0, 20.0, 30.0, 40.0],
+            priority: sangam_core::tasks::task::Priority::Normal,
+            command: None,
         }),
     };
 
@@ -62,7 +64,7 @@ async fn server_executes_sum_task_and_returns_result() {
     match response.message_type {
         MessageType::Result(result) => {
             assert_eq!(result.task_id, "task-sum-1");
-            assert_eq!(result.result, 100);
+            assert_eq!(result.result, 100.0);
             assert_eq!(result.status, "completed");
         }
         other => panic!("expected Result variant, got {:?}", other),
@@ -81,7 +83,7 @@ async fn server_executes_sum_task_and_returns_result() {
     );
     assert_eq!(format!("{:?}", rec.status), "Completed");
     assert_eq!(rec.peer_id.as_deref(), Some("test-client"));
-    assert_eq!(rec.result, Some(100));
+    assert_eq!(rec.result, Some(100.0));
 }
 
 #[tokio::test]
@@ -95,6 +97,8 @@ async fn server_handles_empty_sum_task() {
             task_id: "task-empty".to_string(),
             task_type: TaskType::Sum,
             numbers: vec![],
+            priority: sangam_core::tasks::task::Priority::Normal,
+            command: None,
         }),
     };
 
@@ -104,7 +108,7 @@ async fn server_handles_empty_sum_task() {
         .expect("ok");
 
     if let MessageType::Result(result) = response.message_type {
-        assert_eq!(result.result, 0);
+        assert_eq!(result.result, 0.0);
     } else {
         panic!("expected Result");
     }
@@ -120,7 +124,9 @@ async fn server_handles_negative_sum_task() {
         message_type: MessageType::Task(Task {
             task_id: "task-neg".to_string(),
             task_type: TaskType::Sum,
-            numbers: vec![-5, -10, 3],
+            numbers: vec![-5.0, -10.0, 3.0],
+            priority: sangam_core::tasks::task::Priority::Normal,
+            command: None,
         }),
     };
 
@@ -130,7 +136,7 @@ async fn server_handles_negative_sum_task() {
         .expect("ok");
 
     if let MessageType::Result(result) = response.message_type {
-        assert_eq!(result.result, -12);
+        assert_eq!(result.result, -12.0);
     } else {
         panic!("expected Result");
     }

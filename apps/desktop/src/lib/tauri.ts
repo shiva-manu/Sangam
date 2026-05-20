@@ -51,6 +51,8 @@ export const api = {
   getTasks: () => invoke<TaskRecord[]>("get_tasks"),
   /** Retrieve aggregated task counts grouped by status. */
   getTaskStatusCounts: () => invoke<StatusCounts>("get_task_status_counts"),
+  /** Submit a task to a peer. */
+  submitTask: (args: { peer_id: string; task_type: string; numbers: number[] }) => invoke<string>("submit_task", { args }),
 };
 
 /**
