@@ -4,6 +4,7 @@
 //! every command here is a one-liner that delegates to the runtime. If a
 //! command grows logic, that logic belongs in `sangam-core`, not here.
 
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
