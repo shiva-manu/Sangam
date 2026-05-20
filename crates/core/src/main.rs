@@ -31,6 +31,9 @@ async fn main() -> ExitCode {
             run_info();
             ExitCode::SUCCESS
         }
+        Some(Commands::Send { target, file }) => {
+            run_send(target, file).await
+        }
         Some(Commands::Run { port }) => run_runtime(Some(port)).await,
         None => run_runtime(None).await,
     }
@@ -130,4 +133,34 @@ fn run_info() {
         .map(|ip| ip.to_string())
         .unwrap_or_else(|_| "unavailable".to_string());
     println!("Local IP    : {}", ip);
+}
+
+async fn run_send(target: String, file: String) -> ExitCode {
+    let path = Path::new(&file);
+    if !path.exists() {
+        eprintln!("File not found: {}", file);
+        return ExitCode::FAILURE;
+    }
+
+    let node_id = uuid::Uuid::new_v4().to_string();
+
+    println!("Sending {} to {}...", file, target);
+
+    match send_file_to_peer(&target, &node_id, path).await {
+        Ok(result) => {
+            println!("Transfer result: {}", result.status);
+            if let Some(output) = &result.output {
+                println!("Details: {}", output);
+            }
+            if result.status == "completed" {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            }
+        }
+        Err(e) => {
+            eprintln!("File transfer failed: {}", e);
+            ExitCode::FAILURE
+        }
+    }
 }
