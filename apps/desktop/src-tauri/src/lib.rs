@@ -230,6 +230,45 @@ async fn submit_task(
     Ok(task_id)
 }
 
+#[derive(serde::Deserialize)]
+struct SendFileArgs {
+    peer_id: String,
+    file_path: String,
+}
+
+/// Send a file to a peer by ID.
+///
+/// Resolves the peer from the registry, connects, sends the file
+/// payload, and returns the transfer result.
+#[tauri::command]
+async fn send_file(
+    state: State<'_, RuntimeState>,
+    args: SendFileArgs,
+) -> Result<String, String> {
+    let peers = state.peers.list().await;
+    let peer = peers.iter().find(|p| p.id == args.peer_id)
+        .ok_or_else(|| format!("Peer not found: {}", args.peer_id))?;
+
+    let path = Path::new(&args.file_path);
+    if !path.exists() {
+        return Err(format!("File not found: {}", args.file_path));
+    }
+
+    let result = sangam_core::networking::client::send_file_to_peer(
+        &peer.addr.to_string(),
+        "desktop-ui",
+        path,
+    )
+    .await
+    .map_err(|e| e.to_string())?;
+
+    if result.status == "completed" {
+        Ok(result.output.unwrap_or_else(|| "transfer complete".to_string()))
+    } else {
+        Err(result.output.unwrap_or_else(|| "transfer failed".to_string()))
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -288,6 +327,7 @@ pub fn run() {
             get_tasks,
             get_task_status_counts,
             submit_task,
+            send_file,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
