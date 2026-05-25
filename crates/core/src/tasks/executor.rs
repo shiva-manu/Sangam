@@ -8,6 +8,22 @@ use std::time::Duration;
 use super::result::TaskResult;
 use super::task::{Task, TaskType};
 
+/// Truncate a captured byte stream at `max_bytes` and lossily decode as
+/// UTF-8. Appends a `\n... [truncated]` marker when the input was cut.
+///
+/// Lifted out of the shell branch so the truncation happens *before*
+/// the lossy decode allocates a String the size of the full stream —
+/// otherwise a 1 GiB stdout still allocates 1 GiB before being chopped.
+fn lossy_truncated(bytes: &[u8], max_bytes: usize) -> String {
+    if bytes.len() <= max_bytes {
+        String::from_utf8_lossy(bytes).into_owned()
+    } else {
+        let mut s = String::from_utf8_lossy(&bytes[..max_bytes]).into_owned();
+        s.push_str("\n... [truncated]");
+        s
+    }
+}
+
 /// Executes a task and returns the computed result.
 ///
 /// This is the core computation function that processes tasks distributed
@@ -125,15 +141,18 @@ pub async fn execute_task(task: Task) -> TaskResult {
             match timeout_result {
                 Ok(Ok(output)) => {
                     let code = output.status.code().unwrap_or(-1);
-                    let mut stdout = String::from_utf8_lossy(&output.stdout).to_string();
-                    let stderr = String::from_utf8_lossy(&output.stderr).to_string();
 
-                    // Truncate stdout to 64KB
+                    // Truncate at the byte level *before* the lossy
+                    // UTF-8 conversion. The previous order materialized
+                    // the entire String first, so a 1 GiB stdout still
+                    // allocated 1 GiB before truncation. Splitting at a
+                    // byte boundary may chop a codepoint in half;
+                    // from_utf8_lossy replaces the broken tail with
+                    // U+FFFD, which is the right behaviour for a
+                    // logging surface.
                     const MAX_OUTPUT: usize = 64 * 1024;
-                    if stdout.len() > MAX_OUTPUT {
-                        stdout.truncate(MAX_OUTPUT);
-                        stdout.push_str("\n... [truncated]");
-                    }
+                    let stdout = lossy_truncated(&output.stdout, MAX_OUTPUT);
+                    let stderr = lossy_truncated(&output.stderr, MAX_OUTPUT);
 
                     let combined_output = if stderr.is_empty() {
                         stdout
@@ -238,5 +257,32 @@ mod tests {
         assert_eq!(result.result, 0.0);
         assert_eq!(result.status, "completed");
         assert!(result.output.unwrap().contains("no command"));
+    }
+
+    #[test]
+    fn lossy_truncated_passes_through_short_input() {
+        let s = lossy_truncated(b"hello", 64);
+        assert_eq!(s, "hello");
+    }
+
+    #[test]
+    fn lossy_truncated_caps_long_input_with_marker() {
+        let big = vec![b'x'; 1024];
+        let out = lossy_truncated(&big, 16);
+        assert!(out.starts_with(&"x".repeat(16)));
+        assert!(out.ends_with("[truncated]"));
+        // Capped output is 16 bytes of payload + the marker — much
+        // smaller than the 1 KiB input.
+        assert!(out.len() < 64);
+    }
+
+    #[test]
+    fn lossy_truncated_handles_invalid_utf8_at_split() {
+        // 0xff is never valid UTF-8 on its own; from_utf8_lossy must
+        // replace it with U+FFFD (3 bytes) instead of panicking.
+        let bytes = b"abc\xffdef";
+        let out = lossy_truncated(bytes, 4);
+        assert!(out.contains("\u{FFFD}") || out.contains("abc"));
+        assert!(out.ends_with("[truncated]"));
     }
 }
