@@ -86,10 +86,10 @@ impl Scheduler {
                 let mut load: std::collections::HashMap<String, usize> =
                     std::collections::HashMap::new();
                 for task in &all_tasks {
-                    if task.status == TaskStatus::Running {
-                        if let Some(ref peer_id) = task.peer_id {
-                            *load.entry(peer_id.clone()).or_insert(0) += 1;
-                        }
+                    if task.status == TaskStatus::Running
+                        && let Some(ref peer_id) = task.peer_id
+                    {
+                        *load.entry(peer_id.clone()).or_insert(0) += 1;
                     }
                 }
                 candidates
@@ -101,7 +101,7 @@ impl Scheduler {
                 .iter()
                 .max_by_key(|p| {
                     let cpu = p.cpu_threads.unwrap_or(1) as u64;
-                    let ram = p.ram_gib.unwrap_or(1) as u64;
+                    let ram = p.ram_gib.unwrap_or(1);
                     cpu * ram
                 })
                 .cloned(),

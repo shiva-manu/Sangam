@@ -207,7 +207,7 @@ pub async fn start_discovery(
                                 task_id: format!(
                                     "{}-{}",
                                     demo_task.task_id,
-                                    selected.id[..selected.id.len().min(8)].to_string()
+                                    &selected.id[..selected.id.len().min(8)]
                                 ),
                                 ..demo_task.clone()
                             };

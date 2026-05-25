@@ -11,7 +11,7 @@ pub enum ConfigError {
     Serialize(#[from] toml::ser::Error),
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
     pub node: NodeConfig,
@@ -38,16 +38,6 @@ pub struct LimitsConfig {
     pub max_cpu_percent: u8,
     pub max_concurrent_tasks: usize,
     pub task_timeout_secs: u64,
-}
-
-impl Default for Config {
-    fn default() -> Self {
-        Self {
-            node: NodeConfig::default(),
-            network: NetworkConfig::default(),
-            limits: LimitsConfig::default(),
-        }
-    }
 }
 
 impl Default for NodeConfig {
