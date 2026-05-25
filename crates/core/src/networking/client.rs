@@ -168,12 +168,10 @@ fn schedule_retry(
             None => return,
         };
 
-        // Record the attempt before checking — this increments the counter
-        // so `should_retry` sees the updated count.
-        retry_manager
-            .record_attempt(&task_id, peer_id.as_deref().unwrap_or("unknown"), error)
-            .await;
-
+        // Check budget BEFORE recording so `max_retries = N` permits N
+        // retries. If we recorded first, the very last record_attempt
+        // would push the count to the limit and bail without ever
+        // trying again — N retries become N-1.
         if !retry_manager.should_retry(&task_id).await {
             println!(
                 "[retry] task {} exhausted all retries, giving up\n",
@@ -182,11 +180,15 @@ fn schedule_retry(
             return;
         }
 
+        retry_manager
+            .record_attempt(&task_id, peer_id.as_deref().unwrap_or("unknown"), error)
+            .await;
+
+        let attempt_number = retry_manager.attempts(&task_id).await;
         let backoff = retry_manager.backoff_duration(&task_id).await;
-        let attempts_info = retry_manager.get_excluded_peers(&task_id).await.len();
         println!(
             "[retry] task {} failed, retrying in {:?} (attempt {})\n",
-            task_id, backoff, attempts_info
+            task_id, backoff, attempt_number
         );
 
         tokio::time::sleep(backoff).await;

@@ -36,12 +36,14 @@ impl RetryManager {
     }
 
     /// Returns true if this task has retries remaining.
+    ///
+    /// Semantics: `attempts < max_retries`. A task with no recorded
+    /// state is treated as `attempts == 0`, so `should_retry` returns
+    /// `true` only when the policy allows at least one retry.
     pub async fn should_retry(&self, task_id: &str) -> bool {
         let states = self.states.read().await;
-        match states.get(task_id) {
-            Some(s) => s.attempts < self.policy.max_retries,
-            None => true, // never attempted = can retry
-        }
+        let attempts = states.get(task_id).map(|s| s.attempts).unwrap_or(0);
+        attempts < self.policy.max_retries
     }
 
     /// Record an attempt for the given task on the given peer.
@@ -64,6 +66,13 @@ impl RetryManager {
     pub async fn get_excluded_peers(&self, task_id: &str) -> Vec<String> {
         let states = self.states.read().await;
         states.get(task_id).map(|s| s.tried_peers.clone()).unwrap_or_default()
+    }
+
+    /// Number of attempts recorded for this task. Returns 0 if no
+    /// attempts have been recorded.
+    pub async fn attempts(&self, task_id: &str) -> u32 {
+        let states = self.states.read().await;
+        states.get(task_id).map(|s| s.attempts).unwrap_or(0)
     }
 
     /// Compute backoff duration: backoff_base_ms * 2^attempts.
@@ -167,5 +176,49 @@ mod tests {
         assert!(mgr.get_excluded_peers("task-1").await.is_empty());
         // Backoff resets to base (2^0).
         assert_eq!(mgr.backoff_duration("task-1").await, Duration::from_millis(100));
+    }
+
+    /// `should_retry` queries the budget without mutating state, so the
+    /// caller (schedule_retry) can decide *before* recording an attempt.
+    #[tokio::test]
+    async fn should_retry_does_not_mutate_state() {
+        let mgr = make_manager(3, 100);
+        assert_eq!(mgr.attempts("t").await, 0);
+        assert!(mgr.should_retry("t").await);
+        assert!(mgr.should_retry("t").await);
+        assert!(mgr.should_retry("t").await);
+        assert_eq!(
+            mgr.attempts("t").await,
+            0,
+            "should_retry must be a pure read"
+        );
+    }
+
+    /// Regression: with max_retries = 0 the policy is "never retry";
+    /// the previous `match` arm returned true for unknown tasks, which
+    /// silently flipped a strict policy into "retry once".
+    #[tokio::test]
+    async fn should_retry_false_when_policy_is_zero() {
+        let mgr = make_manager(0, 100);
+        assert!(!mgr.should_retry("never-tried").await);
+    }
+
+    /// End-to-end of the schedule_retry pattern: caller checks the
+    /// budget, then records the attempt. With `max_retries = 3` we get
+    /// exactly 3 retries — not 2 (the prior off-by-one).
+    #[tokio::test]
+    async fn check_then_record_yields_exactly_max_retries_attempts() {
+        let mgr = make_manager(3, 100);
+        let mut allowed = 0;
+        for i in 0..10 {
+            if !mgr.should_retry("t").await {
+                break;
+            }
+            mgr.record_attempt("t", &format!("peer-{}", i), None).await;
+            allowed += 1;
+        }
+        assert_eq!(allowed, 3, "max_retries = 3 should permit 3 retries");
+        assert_eq!(mgr.attempts("t").await, 3);
+        assert!(!mgr.should_retry("t").await);
     }
 }
