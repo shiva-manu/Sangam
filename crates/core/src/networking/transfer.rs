@@ -197,7 +197,7 @@ mod tests {
         };
         // Empty reader is fine — we should bail on size before reading.
         let empty: &[u8] = &[];
-        let err = read_file_payload(&mut empty.clone(), &meta, dir.path())
+        let err = read_file_payload(&mut &*empty, &meta, dir.path())
             .await
             .unwrap_err();
         assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
