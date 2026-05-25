@@ -104,8 +104,7 @@ pub async fn read_file_payload(
 pub fn sanitize_filename(name: &str) -> String {
     name.replace("../", "_")
         .replace("..\\", "_")
-        .replace('/', "_")
-        .replace('\\', "_")
+        .replace(['/', '\\'], "_")
 }
 
 /// Fast, non-cryptographic hash used only for integrity checking.

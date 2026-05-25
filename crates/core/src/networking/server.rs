@@ -174,6 +174,10 @@ pub async fn handle_connection(socket: TcpStream, tracker: Arc<TaskTracker>) {
             let transfer_id = Uuid::new_v4().to_string();
             let out_dir = PathBuf::from(RECEIVE_DIR);
 
+            tracker
+                .record_inbound(&transfer_id, "FileTransfer", Some(message.node_id.clone()))
+                .await;
+
             // Ensure the receive directory exists.
             if let Err(e) = tokio::fs::create_dir_all(&out_dir).await {
                 eprintln!("Failed to create receive directory: {}", e);

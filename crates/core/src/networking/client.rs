@@ -150,6 +150,7 @@ pub async fn connect_to_node(
 /// Returns a boxed `Send` future so it can be passed to `tokio::spawn`
 /// even though `connect_to_node` (which it calls recursively) has an
 /// opaque future type.
+#[allow(clippy::too_many_arguments)]
 fn schedule_retry(
     task_id: String,
     target: String,
@@ -187,18 +188,16 @@ fn schedule_retry(
             task_id, backoff, attempts_info
         );
 
-        tokio::spawn(async move {
-            tokio::time::sleep(backoff).await;
-            connect_to_node(
-                target,
-                node_id,
-                task,
-                peer_id,
-                tracker,
-                Some(retry_manager),
-            )
-            .await;
-        });
+        tokio::time::sleep(backoff).await;
+        connect_to_node(
+            target,
+            node_id,
+            task,
+            peer_id,
+            tracker,
+            Some(retry_manager),
+        )
+        .await;
     })
 }
 

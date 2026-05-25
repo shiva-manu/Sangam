@@ -118,3 +118,8 @@ export type SubmitTaskArgs = {
   numbers?: number[];
 };
 
+export type SendFileArgs = {
+  peer_id: string;
+  file_path: string;
+};
+

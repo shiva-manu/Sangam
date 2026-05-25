@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use sangam_core::models::message::{MessageType, NodeMessage};
-use sangam_core::networking::client::send_message;
+use sangam_core::networking::client::{send_file_to_peer, send_message};
 use sangam_core::networking::server::handle_connection;
 use sangam_core::tasks::task::{Task, TaskType};
 use sangam_core::tasks::tracker::TaskTracker;
@@ -187,4 +187,39 @@ async fn server_does_not_panic_on_malformed_json() {
     // The server should log + drop the connection without panicking.
     // We give it a moment, then verify the test process is still alive.
     tokio::time::sleep(Duration::from_millis(200)).await;
+}
+
+#[tokio::test]
+async fn file_transfer_sends_and_receives_file() {
+    let (port, _tracker) = spawn_one_shot_server().await;
+
+    // Create a temp directory with a test file.
+    let dir = tempfile::tempdir().unwrap();
+    let file_path = dir.path().join("test_data.txt");
+    let content = b"Hello from the file transfer test!";
+    tokio::fs::write(&file_path, content).await.unwrap();
+
+    // Set up a separate receive directory so the server writes there.
+    // The server uses "sangam_received" by default, but we need to
+    // clean up after. We'll just verify the result response.
+    let target = format!("127.0.0.1:{}", port);
+    let node_id = "test-sender";
+
+    let result = send_file_to_peer(&target, node_id, &file_path)
+        .await
+        .expect("send_file_to_peer should succeed");
+
+    assert_eq!(result.status, "completed", "transfer should complete");
+    assert!(
+        result.output.as_deref().unwrap_or("").contains("test_data.txt"),
+        "output should mention the filename; got {:?}",
+        result.output
+    );
+    assert!(
+        result.result > 0.0,
+        "result should report bytes transferred"
+    );
+
+    // Clean up the received file.
+    let _ = tokio::fs::remove_dir_all("sangam_received").await;
 }

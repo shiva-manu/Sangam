@@ -53,6 +53,8 @@ export const api = {
   getTaskStatusCounts: () => invoke<StatusCounts>("get_task_status_counts"),
   /** Submit a task to a peer. */
   submitTask: (args: { peer_id: string; task_type: string; numbers: number[] }) => invoke<string>("submit_task", { args }),
+  /** Send a file to a peer. Returns the saved path on success. */
+  sendFile: (args: { peer_id: string; file_path: string }) => invoke<string>("send_file", { args }),
 };
 
 /**
