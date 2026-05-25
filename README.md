@@ -146,6 +146,14 @@ cargo clippy -p sangam-core --all-targets -- -D warnings         # lint
 cargo test -p sangam-core                                        # tests
 ```
 
+#### Optional features
+
+| Feature | Default | What it does |
+|---------|---------|--------------|
+| `shell-tasks` | off | Enables `TaskType::Shell` execution. **Off by default** because the current TCP transport is unauthenticated — any peer that can reach port 8080 could otherwise run arbitrary shell commands on this node. Build with `cargo build --features shell-tasks` to enable on networks you fully trust. |
+
+When `shell-tasks` is disabled, an inbound `Shell` task is rejected with an `error` `TaskResult` and never reaches the OS.
+
 ### Full Workspace (including Tauri crate)
 
 ```bash

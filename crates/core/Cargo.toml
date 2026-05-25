@@ -5,6 +5,16 @@ edition = "2024"
 description = "Sangam runtime — peer discovery, networking, task execution"
 license = "MIT OR Apache-2.0"
 
+[features]
+# Shell-task execution is OFF by default. When disabled, peers that
+# send a TaskType::Shell receive an "error" TaskResult instead of having
+# their command run. This is a safety gate: the prototype TCP transport
+# is unauthenticated, so any peer on the LAN that can reach port 8080
+# can otherwise execute arbitrary shell commands on this node. Enable
+# this feature only on networks and machines you fully control.
+default = []
+shell-tasks = []
+
 [lib]
 name = "sangam_core"
 path = "src/lib.rs"
