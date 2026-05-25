@@ -78,6 +78,16 @@ pub async fn read_file_payload(
     metadata: &FileMetadata,
     output_dir: &Path,
 ) -> std::io::Result<PathBuf> {
+    if metadata.size > MAX_FILE_SIZE {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!(
+                "file too large: {} bytes (max {})",
+                metadata.size, MAX_FILE_SIZE
+            ),
+        ));
+    }
+
     let mut buf = vec![0u8; metadata.size as usize];
     reader.read_exact(&mut buf).await?;
 
@@ -175,5 +185,22 @@ mod tests {
         let result = read_file_payload(&mut data.as_slice(), &meta, dir.path()).await;
         assert!(result.is_err());
         assert!(result.unwrap_err().to_string().contains("checksum mismatch"));
+    }
+
+    #[tokio::test]
+    async fn read_rejects_oversized_metadata() {
+        let dir = tempfile::tempdir().unwrap();
+        let meta = FileMetadata {
+            filename: "huge.bin".to_string(),
+            size: MAX_FILE_SIZE + 1,
+            checksum: "0".repeat(16),
+        };
+        // Empty reader is fine — we should bail on size before reading.
+        let empty: &[u8] = &[];
+        let err = read_file_payload(&mut empty.clone(), &meta, dir.path())
+            .await
+            .unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
+        assert!(err.to_string().contains("file too large"));
     }
 }

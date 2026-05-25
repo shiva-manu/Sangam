@@ -4,11 +4,12 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncWriteExt, BufReader};
 use tokio::net::TcpStream;
 use tokio::time::timeout;
 
 use crate::models::message::{FileMetadata, MessageType, NodeMessage};
+use crate::networking::framing::{MAX_LINE_BYTES, read_line_bounded};
 use crate::networking::transfer::write_file_payload;
 use crate::tasks::retry::RetryManager;
 use crate::tasks::result::TaskResult;
@@ -220,8 +221,12 @@ pub async fn send_message(
     write_half.write_all(b"\n").await?;
     write_half.flush().await?;
 
-    let mut line = String::new();
-    let bytes_read = match timeout(RESPONSE_TIMEOUT, reader.read_line(&mut line)).await {
+    let line = match timeout(
+        RESPONSE_TIMEOUT,
+        read_line_bounded(&mut reader, MAX_LINE_BYTES),
+    )
+    .await
+    {
         Ok(res) => res?,
         Err(_) => {
             return Err(std::io::Error::new(
@@ -231,14 +236,14 @@ pub async fn send_message(
         }
     };
 
-    if bytes_read == 0 {
-        return Err(std::io::Error::new(
+    let line = line.ok_or_else(|| {
+        std::io::Error::new(
             std::io::ErrorKind::UnexpectedEof,
             "peer closed connection without responding",
-        ));
-    }
+        )
+    })?;
 
-    let response: NodeMessage = serde_json::from_str(line.trim_end())
+    let response: NodeMessage = serde_json::from_str(&line)
         .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
     Ok(response)
 }
@@ -302,8 +307,12 @@ pub async fn send_file_to_peer(
     println!("File sent ({} bytes), waiting for response\n", metadata.size);
 
     // Read the peer's response.
-    let mut line = String::new();
-    let bytes_read = match timeout(RESPONSE_TIMEOUT, reader.read_line(&mut line)).await {
+    let line = match timeout(
+        RESPONSE_TIMEOUT,
+        read_line_bounded(&mut reader, MAX_LINE_BYTES),
+    )
+    .await
+    {
         Ok(res) => res?,
         Err(_) => {
             return Err(std::io::Error::new(
@@ -313,14 +322,14 @@ pub async fn send_file_to_peer(
         }
     };
 
-    if bytes_read == 0 {
-        return Err(std::io::Error::new(
+    let line = line.ok_or_else(|| {
+        std::io::Error::new(
             std::io::ErrorKind::UnexpectedEof,
             "peer closed connection without responding",
-        ));
-    }
+        )
+    })?;
 
-    let response: NodeMessage = serde_json::from_str(line.trim_end())
+    let response: NodeMessage = serde_json::from_str(&line)
         .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
 
     match response.message_type {

@@ -1,11 +1,12 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
 use uuid::Uuid;
 
 use crate::models::message::{MessageType, NodeMessage};
+use crate::networking::framing::{MAX_LINE_BYTES, read_line_bounded};
 use crate::networking::transfer::read_file_payload;
 use crate::tasks::executor::execute_task;
 use crate::tasks::result::TaskResult;
@@ -45,25 +46,20 @@ pub async fn start_tcp_server(port: u16, tracker: Arc<TaskTracker>) {
 pub async fn handle_connection(socket: TcpStream, tracker: Arc<TaskTracker>) {
     let (read_half, mut write_half) = socket.into_split();
     let mut reader = BufReader::new(read_half);
-    let mut line = String::new();
 
-    let bytes_read = match reader.read_line(&mut line).await {
-        Ok(n) => n,
+    let line = match read_line_bounded(&mut reader, MAX_LINE_BYTES).await {
+        Ok(Some(l)) => l,
+        Ok(None) => return, // peer closed without sending anything
         Err(e) => {
             eprintln!("Failed to read from socket: {}", e);
             return;
         }
     };
 
-    if bytes_read == 0 {
-        return; // peer closed without sending anything
-    }
-
-    let raw = line.trim_end();
     println!("Raw Message:");
-    println!("{}", raw);
+    println!("{}", line);
 
-    let message: NodeMessage = match serde_json::from_str(raw) {
+    let message: NodeMessage = match serde_json::from_str(&line) {
         Ok(m) => m,
         Err(e) => {
             eprintln!("Failed to parse message: {}", e);

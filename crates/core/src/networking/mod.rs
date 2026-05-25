@@ -12,5 +12,6 @@
 //!   and dispatches incoming messages to the rest of the runtime.
 
 pub mod client;
+pub mod framing;
 pub mod server;
 pub mod transfer;
