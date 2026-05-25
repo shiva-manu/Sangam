@@ -74,10 +74,7 @@ pub async fn read_line_bounded<R: AsyncBufRead + Unpin>(
 fn oversized(max_bytes: usize) -> std::io::Error {
     std::io::Error::new(
         std::io::ErrorKind::InvalidData,
-        format!(
-            "message exceeded max envelope size of {} bytes",
-            max_bytes
-        ),
+        format!("message exceeded max envelope size of {} bytes", max_bytes),
     )
 }
 

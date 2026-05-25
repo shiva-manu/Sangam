@@ -98,11 +98,7 @@ pub async fn execute_task(task: Task) -> TaskResult {
             }
         }
         TaskType::Min => {
-            let min = task
-                .numbers
-                .iter()
-                .cloned()
-                .fold(f64::INFINITY, f64::min);
+            let min = task.numbers.iter().cloned().fold(f64::INFINITY, f64::min);
             TaskResult {
                 task_id,
                 result: min,
@@ -157,11 +153,8 @@ pub async fn execute_task(task: Task) -> TaskResult {
                     }
                 };
 
-                let timeout_result = tokio::time::timeout(
-                    Duration::from_secs(30),
-                    child.wait_with_output(),
-                )
-                .await;
+                let timeout_result =
+                    tokio::time::timeout(Duration::from_secs(30), child.wait_with_output()).await;
 
                 match timeout_result {
                     Ok(Ok(output)) => {

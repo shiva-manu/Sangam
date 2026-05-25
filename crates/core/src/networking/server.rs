@@ -214,10 +214,15 @@ pub async fn handle_connection(socket: TcpStream, tracker: Arc<TaskTracker>) {
 
             // Track the transfer as a completed/failed inbound task.
             if saved_path.is_some() {
-                tracker.mark_completed(&task_result.task_id, task_result.result).await;
+                tracker
+                    .mark_completed(&task_result.task_id, task_result.result)
+                    .await;
             } else {
                 tracker
-                    .mark_failed(&task_result.task_id, task_result.output.clone().unwrap_or_default())
+                    .mark_failed(
+                        &task_result.task_id,
+                        task_result.output.clone().unwrap_or_default(),
+                    )
                     .await;
             }
 

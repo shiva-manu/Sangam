@@ -11,7 +11,10 @@ pub struct RetryPolicy {
 
 impl Default for RetryPolicy {
     fn default() -> Self {
-        Self { max_retries: 3, backoff_base_ms: 1000 }
+        Self {
+            max_retries: 3,
+            backoff_base_ms: 1000,
+        }
     }
 }
 
@@ -32,7 +35,10 @@ pub struct RetryManager {
 
 impl RetryManager {
     pub fn new(policy: RetryPolicy) -> Self {
-        Self { policy, states: RwLock::new(HashMap::new()) }
+        Self {
+            policy,
+            states: RwLock::new(HashMap::new()),
+        }
     }
 
     /// Returns true if this task has retries remaining.
@@ -49,12 +55,14 @@ impl RetryManager {
     /// Record an attempt for the given task on the given peer.
     pub async fn record_attempt(&self, task_id: &str, peer_id: &str, error: Option<String>) {
         let mut states = self.states.write().await;
-        let state = states.entry(task_id.to_string()).or_insert_with(|| RetryState {
-            task_id: task_id.to_string(),
-            attempts: 0,
-            tried_peers: Vec::new(),
-            last_error: None,
-        });
+        let state = states
+            .entry(task_id.to_string())
+            .or_insert_with(|| RetryState {
+                task_id: task_id.to_string(),
+                attempts: 0,
+                tried_peers: Vec::new(),
+                last_error: None,
+            });
         state.attempts += 1;
         if !state.tried_peers.contains(&peer_id.to_string()) {
             state.tried_peers.push(peer_id.to_string());
@@ -65,7 +73,10 @@ impl RetryManager {
     /// Get peers that have already been tried for this task.
     pub async fn get_excluded_peers(&self, task_id: &str) -> Vec<String> {
         let states = self.states.read().await;
-        states.get(task_id).map(|s| s.tried_peers.clone()).unwrap_or_default()
+        states
+            .get(task_id)
+            .map(|s| s.tried_peers.clone())
+            .unwrap_or_default()
     }
 
     /// Number of attempts recorded for this task. Returns 0 if no
@@ -93,7 +104,10 @@ mod tests {
     use super::*;
 
     fn make_manager(max_retries: u32, backoff_base_ms: u64) -> RetryManager {
-        RetryManager::new(RetryPolicy { max_retries, backoff_base_ms })
+        RetryManager::new(RetryPolicy {
+            max_retries,
+            backoff_base_ms,
+        })
     }
 
     #[tokio::test]
@@ -103,10 +117,12 @@ mod tests {
         assert!(mgr.should_retry("task-1").await);
 
         // Record fewer attempts than the limit.
-        mgr.record_attempt("task-1", "peer-a", Some("timeout".into())).await;
+        mgr.record_attempt("task-1", "peer-a", Some("timeout".into()))
+            .await;
         assert!(mgr.should_retry("task-1").await); // 1 < 3
 
-        mgr.record_attempt("task-1", "peer-b", Some("timeout".into())).await;
+        mgr.record_attempt("task-1", "peer-b", Some("timeout".into()))
+            .await;
         assert!(mgr.should_retry("task-1").await); // 2 < 3
     }
 
@@ -114,8 +130,10 @@ mod tests {
     async fn should_retry_false_after_max_attempts() {
         let mgr = make_manager(2, 100);
 
-        mgr.record_attempt("task-1", "peer-a", Some("err".into())).await;
-        mgr.record_attempt("task-1", "peer-b", Some("err".into())).await;
+        mgr.record_attempt("task-1", "peer-a", Some("err".into()))
+            .await;
+        mgr.record_attempt("task-1", "peer-b", Some("err".into()))
+            .await;
 
         // 2 attempts == max_retries(2), so no more retries.
         assert!(!mgr.should_retry("task-1").await);
@@ -126,19 +144,31 @@ mod tests {
         let mgr = make_manager(5, 100);
 
         // 0 attempts => 100 * 2^0 = 100ms
-        assert_eq!(mgr.backoff_duration("task-1").await, Duration::from_millis(100));
+        assert_eq!(
+            mgr.backoff_duration("task-1").await,
+            Duration::from_millis(100)
+        );
 
         mgr.record_attempt("task-1", "peer-a", None).await;
         // 1 attempt => 100 * 2^1 = 200ms
-        assert_eq!(mgr.backoff_duration("task-1").await, Duration::from_millis(200));
+        assert_eq!(
+            mgr.backoff_duration("task-1").await,
+            Duration::from_millis(200)
+        );
 
         mgr.record_attempt("task-1", "peer-b", None).await;
         // 2 attempts => 100 * 2^2 = 400ms
-        assert_eq!(mgr.backoff_duration("task-1").await, Duration::from_millis(400));
+        assert_eq!(
+            mgr.backoff_duration("task-1").await,
+            Duration::from_millis(400)
+        );
 
         mgr.record_attempt("task-1", "peer-c", None).await;
         // 3 attempts => 100 * 2^3 = 800ms
-        assert_eq!(mgr.backoff_duration("task-1").await, Duration::from_millis(800));
+        assert_eq!(
+            mgr.backoff_duration("task-1").await,
+            Duration::from_millis(800)
+        );
     }
 
     #[tokio::test]
@@ -149,7 +179,10 @@ mod tests {
         assert!(mgr.get_excluded_peers("task-1").await.is_empty());
 
         mgr.record_attempt("task-1", "peer-a", None).await;
-        assert_eq!(mgr.get_excluded_peers("task-1").await, vec!["peer-a".to_string()]);
+        assert_eq!(
+            mgr.get_excluded_peers("task-1").await,
+            vec!["peer-a".to_string()]
+        );
 
         mgr.record_attempt("task-1", "peer-b", None).await;
         let excluded = mgr.get_excluded_peers("task-1").await;
@@ -166,7 +199,8 @@ mod tests {
     async fn clear_removes_state() {
         let mgr = make_manager(3, 100);
 
-        mgr.record_attempt("task-1", "peer-a", Some("fail".into())).await;
+        mgr.record_attempt("task-1", "peer-a", Some("fail".into()))
+            .await;
         assert!(!mgr.get_excluded_peers("task-1").await.is_empty());
 
         mgr.clear("task-1").await;
@@ -175,7 +209,10 @@ mod tests {
         assert!(mgr.should_retry("task-1").await);
         assert!(mgr.get_excluded_peers("task-1").await.is_empty());
         // Backoff resets to base (2^0).
-        assert_eq!(mgr.backoff_duration("task-1").await, Duration::from_millis(100));
+        assert_eq!(
+            mgr.backoff_duration("task-1").await,
+            Duration::from_millis(100)
+        );
     }
 
     /// `should_retry` queries the budget without mutating state, so the

@@ -61,7 +61,11 @@ pub async fn write_file_payload(
     writer.write_all(&file_bytes).await?;
     writer.flush().await?;
 
-    Ok(FileMetadata { filename, size, checksum })
+    Ok(FileMetadata {
+        filename,
+        size,
+        checksum,
+    })
 }
 
 /// Read exactly `metadata.size` bytes from `reader`, verify the
@@ -168,7 +172,9 @@ mod tests {
         // Read payload back from a &[u8] (implements AsyncRead).
         let out_dir = dir.path().join("out");
         tokio::fs::create_dir_all(&out_dir).await.unwrap();
-        let saved = read_file_payload(&mut buf.as_slice(), &meta, &out_dir).await.unwrap();
+        let saved = read_file_payload(&mut buf.as_slice(), &meta, &out_dir)
+            .await
+            .unwrap();
         let saved_content = tokio::fs::read(&saved).await.unwrap();
         assert_eq!(saved_content, content);
     }
@@ -184,7 +190,12 @@ mod tests {
         let data = b"hello";
         let result = read_file_payload(&mut data.as_slice(), &meta, dir.path()).await;
         assert!(result.is_err());
-        assert!(result.unwrap_err().to_string().contains("checksum mismatch"));
+        assert!(
+            result
+                .unwrap_err()
+                .to_string()
+                .contains("checksum mismatch")
+        );
     }
 
     #[tokio::test]

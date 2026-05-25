@@ -72,10 +72,10 @@ impl TaskQueue {
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_millis() as u64)
             .unwrap_or(0);
-        self.heap
-            .lock()
-            .await
-            .push(QueueEntry { queued_task, enqueued_at_ms });
+        self.heap.lock().await.push(QueueEntry {
+            queued_task,
+            enqueued_at_ms,
+        });
     }
 
     /// Dequeue the highest-priority task, or `None` if the queue is empty.

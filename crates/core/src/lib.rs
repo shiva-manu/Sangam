@@ -29,10 +29,10 @@ use crate::networking::client::connect_to_node;
 use crate::networking::server::start_tcp_server;
 use crate::peers::PeerRegistry;
 use crate::scheduler::{Scheduler, SchedulerStrategy};
+use crate::tasks::TaskQueue;
+use crate::tasks::retry::{RetryManager, RetryPolicy};
 use crate::tasks::task::{Task, TaskType};
 use crate::tasks::tracker::TaskTracker;
-use crate::tasks::retry::{RetryManager, RetryPolicy};
-use crate::tasks::TaskQueue;
 
 /// Default TCP port the runtime listens on for peer messages.
 pub const DEFAULT_PORT: u16 = 8080;
@@ -90,7 +90,11 @@ pub async fn run(
 
     let server_handle = tokio::spawn(start_tcp_server(port, tasks.clone()));
 
-    let scheduler = Arc::new(Scheduler::new(peers.clone(), tasks.clone(), SchedulerStrategy::MostCapable));
+    let scheduler = Arc::new(Scheduler::new(
+        peers.clone(),
+        tasks.clone(),
+        SchedulerStrategy::MostCapable,
+    ));
 
     let retry_manager = Arc::new(RetryManager::new(RetryPolicy::default()));
 

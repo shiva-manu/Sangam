@@ -211,7 +211,11 @@ async fn file_transfer_sends_and_receives_file() {
 
     assert_eq!(result.status, "completed", "transfer should complete");
     assert!(
-        result.output.as_deref().unwrap_or("").contains("test_data.txt"),
+        result
+            .output
+            .as_deref()
+            .unwrap_or("")
+            .contains("test_data.txt"),
         "output should mention the filename; got {:?}",
         result.output
     );

@@ -8,15 +8,15 @@ use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use sangam_core::config;
 use sangam_core::logging::{LogBus, LogEntry};
 use sangam_core::metrics::{
     DEFAULT_HISTORY_CAPACITY, DEFAULT_INTERVAL, MetricsSample, MetricsStore, run_collector,
 };
 use sangam_core::peers::{Peer, PeerRegistry};
-use sangam_core::tasks::tracker::{StatusCounts, TaskRecord, TaskTracker};
-use sangam_core::tasks::{TaskQueue, QueuedTask};
-use sangam_core::config;
 use sangam_core::run as run_runtime;
+use sangam_core::tasks::tracker::{StatusCounts, TaskRecord, TaskTracker};
+use sangam_core::tasks::{QueuedTask, TaskQueue};
 use serde::Serialize;
 use tauri::{Emitter, Manager, State};
 use tokio::sync::Mutex;
@@ -83,7 +83,10 @@ async fn start_runtime(state: State<'_, RuntimeState>) -> Result<(), String> {
     // lifecycles as they arrive without needing to plumb a separate
     // channel for each.
     let cfg = config::load(&config::default_path()).unwrap_or_else(|e| {
-        eprintln!("[Sangam] Warning: failed to load config: {}; using defaults", e);
+        eprintln!(
+            "[Sangam] Warning: failed to load config: {}; using defaults",
+            e
+        );
         config::Config::default()
     });
 
@@ -201,7 +204,9 @@ async fn submit_task(
 ) -> Result<String, String> {
     // Find the peer
     let peers = state.peers.list().await;
-    let peer = peers.iter().find(|p| p.id == args.peer_id)
+    let peer = peers
+        .iter()
+        .find(|p| p.id == args.peer_id)
         .ok_or_else(|| format!("Peer not found: {}", args.peer_id))?;
 
     let task_id = uuid::Uuid::new_v4().to_string();
@@ -211,21 +216,32 @@ async fn submit_task(
             "sum" => sangam_core::tasks::task::TaskType::Sum,
             other => return Err(format!("Unknown task type: {}", other)),
         },
-        numbers: args.numbers.unwrap_or_else(|| vec![1, 2, 3, 4, 5]).into_iter().map(|n| n as f64).collect(),
+        numbers: args
+            .numbers
+            .unwrap_or_else(|| vec![1, 2, 3, 4, 5])
+            .into_iter()
+            .map(|n| n as f64)
+            .collect(),
         priority: sangam_core::tasks::task::Priority::default(),
         command: None,
     };
 
     // Record outbound task
-    state.tasks.record_outbound(&task_id, &args.task_type, Some(args.peer_id.clone())).await;
+    state
+        .tasks
+        .record_outbound(&task_id, &args.task_type, Some(args.peer_id.clone()))
+        .await;
 
     // Push to priority queue — the queue worker will dispatch it.
-    state.queue.push(QueuedTask {
-        task,
-        target: peer.addr.to_string(),
-        node_id: "desktop-ui".to_string(),
-        peer_id: Some(args.peer_id),
-    }).await;
+    state
+        .queue
+        .push(QueuedTask {
+            task,
+            target: peer.addr.to_string(),
+            node_id: "desktop-ui".to_string(),
+            peer_id: Some(args.peer_id),
+        })
+        .await;
 
     Ok(task_id)
 }
@@ -241,12 +257,11 @@ struct SendFileArgs {
 /// Resolves the peer from the registry, connects, sends the file
 /// payload, and returns the transfer result.
 #[tauri::command]
-async fn send_file(
-    state: State<'_, RuntimeState>,
-    args: SendFileArgs,
-) -> Result<String, String> {
+async fn send_file(state: State<'_, RuntimeState>, args: SendFileArgs) -> Result<String, String> {
     let peers = state.peers.list().await;
-    let peer = peers.iter().find(|p| p.id == args.peer_id)
+    let peer = peers
+        .iter()
+        .find(|p| p.id == args.peer_id)
         .ok_or_else(|| format!("Peer not found: {}", args.peer_id))?;
 
     let path = Path::new(&args.file_path);
@@ -263,9 +278,13 @@ async fn send_file(
     .map_err(|e| e.to_string())?;
 
     if result.status == "completed" {
-        Ok(result.output.unwrap_or_else(|| "transfer complete".to_string()))
+        Ok(result
+            .output
+            .unwrap_or_else(|| "transfer complete".to_string()))
     } else {
-        Err(result.output.unwrap_or_else(|| "transfer failed".to_string()))
+        Err(result
+            .output
+            .unwrap_or_else(|| "transfer failed".to_string()))
     }
 }
 

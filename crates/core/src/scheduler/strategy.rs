@@ -1,5 +1,5 @@
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::peers::Peer;
 use crate::peers::registry::{PeerRegistry, PeerStatus};
@@ -116,13 +116,9 @@ mod tests {
     use crate::tasks::tracker::TaskTracker;
 
     async fn add_peer(registry: &PeerRegistry, id: &str, cpu: Option<u32>, ram: Option<u64>) {
-        registry.upsert(
-            id,
-            id,
-            "127.0.0.1:8000".parse().unwrap(),
-            cpu,
-            ram,
-        ).await;
+        registry
+            .upsert(id, id, "127.0.0.1:8000".parse().unwrap(), cpu, ram)
+            .await;
     }
 
     #[tokio::test]
@@ -137,11 +133,7 @@ mod tests {
         // Peer C: 4 * 8 = 32
         add_peer(&registry, "c", Some(4), Some(8)).await;
 
-        let scheduler = Scheduler::new(
-            registry,
-            tracker,
-            SchedulerStrategy::MostCapable,
-        );
+        let scheduler = Scheduler::new(registry, tracker, SchedulerStrategy::MostCapable);
 
         let picked = scheduler.pick_peer().await.expect("should pick a peer");
         assert_eq!(picked.id, "b");
@@ -154,13 +146,14 @@ mod tests {
 
         // Insert a peer and force it offline
         add_peer(&registry, "x", Some(4), Some(8)).await;
-        registry.set_last_seen_for_testing("x", std::time::Instant::now() - OFFLINE_AFTER - std::time::Duration::from_secs(1)).await;
+        registry
+            .set_last_seen_for_testing(
+                "x",
+                std::time::Instant::now() - OFFLINE_AFTER - std::time::Duration::from_secs(1),
+            )
+            .await;
 
-        let scheduler = Scheduler::new(
-            registry,
-            tracker,
-            SchedulerStrategy::RoundRobin,
-        );
+        let scheduler = Scheduler::new(registry, tracker, SchedulerStrategy::RoundRobin);
 
         assert!(scheduler.pick_peer().await.is_none());
     }
@@ -177,11 +170,7 @@ mod tests {
         // Peer C: score 8
         add_peer(&registry, "c", Some(2), Some(4)).await;
 
-        let scheduler = Scheduler::new(
-            registry,
-            tracker,
-            SchedulerStrategy::MostCapable,
-        );
+        let scheduler = Scheduler::new(registry, tracker, SchedulerStrategy::MostCapable);
 
         // Exclude the most capable peer
         let picked = scheduler

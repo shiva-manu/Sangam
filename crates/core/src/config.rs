@@ -1,5 +1,5 @@
-use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
@@ -62,7 +62,10 @@ impl Default for NodeConfig {
 
 impl Default for NetworkConfig {
     fn default() -> Self {
-        Self { port: 8080, mdns_enabled: true }
+        Self {
+            port: 8080,
+            mdns_enabled: true,
+        }
     }
 }
 

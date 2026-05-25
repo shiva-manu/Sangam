@@ -11,8 +11,8 @@ use tokio::time::timeout;
 use crate::models::message::{FileMetadata, MessageType, NodeMessage};
 use crate::networking::framing::{MAX_LINE_BYTES, read_line_bounded};
 use crate::networking::transfer::write_file_payload;
-use crate::tasks::retry::RetryManager;
 use crate::tasks::result::TaskResult;
+use crate::tasks::retry::RetryManager;
 use crate::tasks::task::Task;
 use crate::tasks::tracker::TaskTracker;
 
@@ -192,15 +192,7 @@ fn schedule_retry(
         );
 
         tokio::time::sleep(backoff).await;
-        connect_to_node(
-            target,
-            node_id,
-            task,
-            peer_id,
-            tracker,
-            Some(retry_manager),
-        )
-        .await;
+        connect_to_node(target, node_id, task, peer_id, tracker, Some(retry_manager)).await;
     })
 }
 
@@ -306,7 +298,10 @@ pub async fn send_file_to_peer(
     write_half.write_all(&file_buf).await?;
     write_half.flush().await?;
 
-    println!("File sent ({} bytes), waiting for response\n", metadata.size);
+    println!(
+        "File sent ({} bytes), waiting for response\n",
+        metadata.size
+    );
 
     // Read the peer's response.
     let line = match timeout(

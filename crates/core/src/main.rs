@@ -12,9 +12,9 @@ use sangam_core::logging::LogBus;
 use sangam_core::models::message::{MessageType, NodeMessage};
 use sangam_core::networking::client::{send_file_to_peer, send_message};
 use sangam_core::peers::PeerRegistry;
+use sangam_core::tasks::TaskQueue;
 use sangam_core::tasks::task::{Task, TaskType};
 use sangam_core::tasks::tracker::TaskTracker;
-use sangam_core::tasks::TaskQueue;
 use sangam_core::utils::banner::show_banner;
 use sangam_core::utils::sysinfo::NodeSpecs;
 use sangam_core::{install_ctrl_c_handler, run};
@@ -24,16 +24,16 @@ async fn main() -> ExitCode {
     let cli = Cli::parse();
 
     match cli.command {
-        Some(Commands::Submit { target, task_type, numbers }) => {
-            run_submit(target, task_type, numbers).await
-        }
+        Some(Commands::Submit {
+            target,
+            task_type,
+            numbers,
+        }) => run_submit(target, task_type, numbers).await,
         Some(Commands::Info) => {
             run_info();
             ExitCode::SUCCESS
         }
-        Some(Commands::Send { target, file }) => {
-            run_send(target, file).await
-        }
+        Some(Commands::Send { target, file }) => run_send(target, file).await,
         Some(Commands::Run { port }) => run_runtime(Some(port)).await,
         None => run_runtime(None).await,
     }
@@ -43,7 +43,10 @@ async fn run_runtime(port_override: Option<u16>) -> ExitCode {
     show_banner();
 
     let mut cfg = config::load(&config::default_path()).unwrap_or_else(|e| {
-        eprintln!("[Sangam] Warning: failed to load config: {}; using defaults", e);
+        eprintln!(
+            "[Sangam] Warning: failed to load config: {}; using defaults",
+            e
+        );
         config::Config::default()
     });
     if let Some(port) = port_override {
